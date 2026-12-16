@@ -1,3 +1,10 @@
+SKYNET Cloud Drive 0.21.1 — El panel muestra lo que hace el disco T:
+
+- Al copiar a T: o desde T:, la tarjeta Transferencias y la barra "Transferencia actual" dicen
+  qué está pasando: "Creando carpeta…", "Subiendo…", "Renombrando…", "Enviando a la papelera…"
+  y "Leyendo de T: … · X MB/s" (antes solo se veían las subidas con progreso).
+- "Pendientes locales" se actualiza cada 2 s (antes 5 s).
+
 SKYNET Cloud Drive 0.21.0 — Actualizaciones automáticas
 
 - La versión instalada (.exe) busca versiones nuevas en GitHub al abrir y cada 6 horas (también

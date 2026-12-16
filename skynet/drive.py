@@ -1666,6 +1666,18 @@ def start_isolated(app):
         msg = await client.get_messages(channel, ids=i)
         await client.download_media(msg, file=path)
 
+    def activity(text, nbytes=0):
+        """0.21.1: muestra en el panel lo que está haciendo el disco T:."""
+        report = getattr(app, "disk_activity", None)
+        if report:
+            try:
+                report(text, nbytes)
+            except Exception:
+                logger.debug("Panel de actividad", exc_info=True)
+
+    def leaf(path):
+        return str(path).rstrip("/").rsplit("/", 1)[-1] or "T:"
+
     async def operation(op, args):
         if op == "download":
             i, path = args
@@ -1679,7 +1691,11 @@ def start_isolated(app):
             part = Path(part).resolve()
             if not part.is_relative_to(Path(cache_root).resolve()):
                 raise ValueError("Ruta local inválida")
-            return await download_blocks(client, channel, i, items[i], offset, count, part)
+            result = await download_blocks(client, channel, i, items[i], offset, count, part)
+            activity(
+                "Leyendo de T: " + items[i]["name"], max(0, min(count * BLOCK, items[i]["size"] - offset))
+            )
+            return result
         elif op == "items":
             await app.scan()
             items.clear()
@@ -1687,6 +1703,7 @@ def start_isolated(app):
             return dict(items)
         elif op == "replace":
             path, local, replaces = args
+            activity("Guardando " + leaf(path))
             root = (logpath.parent / "Pendientes").resolve()
             local = Path(local).resolve()
             if not local.is_relative_to(root):
@@ -1709,6 +1726,7 @@ def start_isolated(app):
             return i, m
         elif op == "upload":
             path, local = args
+            activity("Subiendo " + leaf(path))
             root = (logpath.parent / "Pendientes").resolve()
             local = Path(local).resolve()
             if not local.is_relative_to(root):
@@ -1729,6 +1747,16 @@ def start_isolated(app):
                 logger.exception("No se pudo recargar el índice")
             return i, m
         elif op in ("mkdir", "rename", "trash"):
+            activity(
+                (
+                    "Creando carpeta "
+                    if op == "mkdir"
+                    else "Renombrando "
+                    if op == "rename"
+                    else "Enviando a la papelera "
+                )
+                + leaf(args[0])
+            )
             if op == "rename":
                 await publish_rename(client, channel, app.system, *args)
             elif op == "trash":

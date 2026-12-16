@@ -590,6 +590,31 @@ class Controller:
 
         self.ui(report)
 
+    def disk_activity(self, text, nbytes=0):
+        """0.21.1: lo que hace el disco T: también se ve en el panel (crear carpetas, leer, subir…)."""
+        import time
+
+        now = time.monotonic()
+
+        def report():
+            self._last_transfer = now
+            reads = [(t, n) for t, n in getattr(self, "_disk_reads", []) if now - t <= 3]
+            if nbytes:
+                reads.append((now, nbytes))
+            self._disk_reads = reads
+            speed = sum(n for _, n in reads) / 3 if nbytes else 0
+            self.transfer_value.configure(text="Disco T:")
+            self.transfer_detail.configure(text=text)
+            self.rate_label.configure(
+                text="Transferencia actual  ·  "
+                + text
+                + (f"  ·  {self.human_size(speed)}/s" if speed else "")
+            )
+            if speed:
+                self.update_activity(speed)
+
+        self.ui(report)
+
     def upload(self):
         paths = filedialog.askopenfilenames(parent=self.r)
         if paths:
@@ -824,7 +849,7 @@ class Controller:
                     text="Operación activa" if self.busy else "Sin tráfico reciente"
                 )
                 self._transfer_sample = None
-            if not self._cache_job and time.monotonic() - self._cache_last >= 5:
+            if not self._cache_job and time.monotonic() - self._cache_last >= 2:  # 0.21.1: antes 5 s
                 self._cache_job = True
                 self._cache_last = time.monotonic()
                 handle = getattr(self, "mount_thread", None)

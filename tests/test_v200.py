@@ -105,5 +105,6 @@ class FrozenTests(unittest.TestCase):
             controller.Controller.apply_update(app, None, False)
         self.assertEqual(calls, [True])
 
+
 if __name__ == "__main__":
     unittest.main()
