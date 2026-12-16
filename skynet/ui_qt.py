@@ -1625,16 +1625,17 @@ def launch_qt():
     global messagebox, simpledialog, filedialog
 
     def askyesno(title, text, **kw):
-        return (
-            W.QMessageBox.question(
-                window,
-                title,
-                text,
-                W.QMessageBox.StandardButton.Yes | W.QMessageBox.StandardButton.No,
-                W.QMessageBox.StandardButton.No,
-            )
-            == W.QMessageBox.StandardButton.Yes
-        )
+        # 0.21.2: botones en español (Sí / No); "No" sigue siendo el predeterminado salvo default="yes"
+        box = W.QMessageBox(window)
+        box.setIcon(W.QMessageBox.Icon.Question)
+        box.setWindowTitle(title)
+        box.setText(text)
+        yes = box.addButton("Sí", W.QMessageBox.ButtonRole.YesRole)
+        no = box.addButton("No", W.QMessageBox.ButtonRole.NoRole)
+        box.setDefaultButton(yes if kw.get("default") == "yes" else no)
+        box.setEscapeButton(no)
+        box.exec()
+        return box.clickedButton() is yes
 
     def askstring(title, text, **kw):
         v, ok = W.QInputDialog.getText(

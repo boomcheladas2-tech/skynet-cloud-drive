@@ -47,3 +47,15 @@ class ActivityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstallerScriptTests(unittest.TestCase):
+    def test_waits_for_process_then_installs_with_log(self):
+        from skynet import autoupdate
+
+        text = autoupdate.installer_script(r"C:\A\SKYNET-Setup-0.21.2.exe", 4242, r"C:\Datos")
+        self.assertIn('tasklist /FI "PID eq 4242"', text)
+        self.assertIn("/SILENT", text)
+        self.assertIn(r'/LOG="C:\Datos', text)
+        self.assertLess(text.index(":espera"), text.index(":instalar"))
+        self.assertNotIn("timeout /t", text)  # timeout falla sin consola

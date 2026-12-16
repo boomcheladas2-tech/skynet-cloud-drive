@@ -996,13 +996,17 @@ class Controller:
             self.r.after(200, lambda: self._apply_downloaded(path, attempt + 1))
             return
         try:
-            autoupdate.launch_installer(path)
+            autoupdate.launch_installer(path, HOME)
         except Exception as e:
             logging.exception("No se pudo iniciar el instalador")
             self.fail(f"No se pudo iniciar el instalador: {e}")
             return
         logging.info("Actualización %s: instalador lanzado; SKYNET se cierra", path.name)
         self.status.set("Instalando actualización…")
+        # 0.21.2: asegura que el proceso termine (el instalador espera a que desaparezca)
+        killer = threading.Timer(6, os._exit, (0,))
+        killer.daemon = True
+        killer.start()
         self.close(force=True)
 
     def apply_update(self, win, restore):

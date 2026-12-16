@@ -1,3 +1,13 @@
+SKYNET Cloud Drive 0.21.2 — La actualización automática espera a que SKYNET se cierre
+
+- Corrección: en 0.21.0/0.21.1 el instalador se lanzaba a los 8 s fijos; si SKYNET seguía
+  cerrándose (desmontando T:), el instalador la encontraba abierta y se cancelaba sin avisar.
+  Ahora espera a que el proceso de SKYNET termine de verdad (hasta 2 min) y luego instala.
+- Registro de cada actualización en actualizacion.log y actualizacion-instalador.log
+  (%LOCALAPPDATA%\SkynetCloudDrive).
+- Las preguntas de la app tienen botones "Sí" y "No" (antes "Yes" y "No").
+- Esta versión hay que instalarla a mano una vez (la 0.21.0/0.21.1 traen el lanzador viejo).
+
 SKYNET Cloud Drive 0.21.1 — El panel muestra lo que hace el disco T:
 
 - Al copiar a T: o desde T:, la tarjeta Transferencias y la barra "Transferencia actual" dicen

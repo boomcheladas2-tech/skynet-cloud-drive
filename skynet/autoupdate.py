@@ -116,21 +116,54 @@ def download(info, dest_dir, progress=None, opener=urllib.request.urlopen):
     return target
 
 
-def launch_installer(path, wait_seconds=8):
-    """Ejecuta el instalador en silencio cuando SKYNET ya se cerró (lo espera unos segundos).
+def installer_script(setup, pid, log_dir):
+    """0.21.2: guion que espera a que SKYNET se cierre DE VERDAD (su proceso) y luego instala en silencio.
 
-    El instalador muestra solo su barra de progreso y al terminar vuelve a abrir SKYNET."""
-    script = (
-        f"Start-Sleep -Seconds {int(wait_seconds)}; "
-        "Start-Process -FilePath $env:SKYNET_SETUP -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-'"
+    En 0.21.0/0.21.1 se esperaban 8 s fijos: si SKYNET tardaba más en cerrarse (desmontar T:), el
+    instalador la encontraba abierta y se cancelaba sin avisar. Todo queda anotado en actualizacion.log."""
+    log = Path(log_dir) / "actualizacion.log"
+    setup_log = Path(log_dir) / "actualizacion-instalador.log"
+    return "\r\n".join(
+        [
+            "@echo off",
+            f'set "LOG={log}"',
+            'echo %date% %time% Esperando a que SKYNET se cierre (proceso {pid})>> "%LOG%"'.replace(
+                "{pid}", str(pid)
+            ),
+            "set /a N=0",
+            ":espera",
+            f'tasklist /FI "PID eq {pid}" /NH 2>nul | find "{pid}" >nul || goto instalar',
+            "set /a N+=1",
+            "if %N% GEQ 120 goto instalar",
+            "ping -n 2 127.0.0.1 >nul",
+            "goto espera",
+            ":instalar",
+            'echo %date% %time% Instalando (esperado %N% s)>> "%LOG%"',
+            f'"{setup}" /SILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /LOG="{setup_log}"',
+            'echo %date% %time% Instalador termino con codigo %errorlevel%>> "%LOG%"',
+            "",
+        ]
     )
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+
+
+def launch_installer(path, log_dir=None, pid=None):
+    """Ejecuta el instalador en silencio en cuanto SKYNET se cierra; el instalador vuelve a abrir la app."""
+    path = Path(path)
+    log_dir = Path(log_dir) if log_dir else path.parent
+    script = path.with_name("instalar-actualizacion.cmd")
+    script.write_text(
+        installer_script(path, pid or os.getpid(), log_dir),
+        encoding="oem" if os.name == "nt" else "utf-8",
+        errors="replace",
+    )
     subprocess.Popen(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-        env=dict(os.environ, SKYNET_SETUP=str(path)),
-        creationflags=flags,
+        ["cmd.exe", "/d", "/c", str(script)],
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         close_fds=True,
+        cwd=str(path.parent),
     )
