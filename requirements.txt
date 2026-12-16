@@ -1,0 +1,8 @@
+Telethon==1.45.0
+# 0.19.2: cifrado en C para Telethon (sin él las subidas son varias veces más lentas)
+cryptg>=0.4,<1
+qrcode[pil]>=8,<9
+
+refuse==0.0.4; platform_system == "Windows"
+
+pystray==0.19.5; platform_system == "Windows"

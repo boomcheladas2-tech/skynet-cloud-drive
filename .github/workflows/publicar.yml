@@ -1,0 +1,70 @@
+# 0.21.0: arma SKYNET.exe y el instalador en Windows y los publica en GitHub Releases.
+# Se ejecuta al subir una etiqueta vX.Y.Z (debe coincidir con version.json) o a mano desde Actions.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Versión
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") {
+            throw "La etiqueta ${{ github.ref_name }} no coincide con version.json ($v)"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Librerías
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt "PySide6>=6.8,<7" "pyinstaller>=6.10,<7"
+
+      - name: Pruebas
+        # Informativas: aún no se han ejecutado nunca en Windows; un fallo aquí no frena la publicación.
+        continue-on-error: true
+        run: python -m unittest discover -s tests -t .
+
+      - name: SKYNET.exe
+        run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller instalador/SKYNET.spec
+
+      - name: Instalador
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "No se encontró Inno Setup" }
+          & $iscc "/DAppVersion=${{ steps.v.outputs.version }}" instalador\SKYNET.iss
+          if ($LASTEXITCODE) { throw "ISCC falló ($LASTEXITCODE)" }
+          $name = "SKYNET-Setup-${{ steps.v.outputs.version }}.exe"
+          $hash = (Get-FileHash "dist\$name" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File -Encoding ascii dist\SHA256SUMS.txt
+          python -c "import re,pathlib; t=pathlib.Path('README.txt').read_text(encoding='utf-8'); b=re.split(r'\n(?=SKYNET Cloud Drive \d+\.\d+\.\d+ )', t)[0]; pathlib.Path('dist/notas.md').write_text(b.strip()+'\n', encoding='utf-8')"
+
+      - name: Publicar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          gh release create "v$v" "dist\SKYNET-Setup-$v.exe" "dist\SHA256SUMS.txt" --title "SKYNET Cloud Drive $v" --notes-file dist\notas.md

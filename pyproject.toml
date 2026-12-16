@@ -1,0 +1,19 @@
+# Configuración de herramientas de calidad (0.19.1). No afecta a la ejecución de SKYNET.
+[project]
+name = "skynet-cloud-drive"
+version = "0.21.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+# F: errores (nombres indefinidos, imports sin uso)  E9: sintaxis  B: errores comunes
+select = ["F", "E9", "B"]
+ignore = ["F403", "F405", "B904"]  # imports con * entre módulos del paquete (pendiente de eliminar)
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+files = ["skynet/core.py", "skynet/storage.py"]
