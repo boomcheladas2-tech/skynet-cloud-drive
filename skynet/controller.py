@@ -3,7 +3,7 @@
 La interfaz Qt (skynet.ui_qt) hereda de Controller y define los diálogos.
 """
 
-import logging, re, asyncio, threading, queue, json, os, sys
+import logging, re, asyncio, threading, queue, json, os, sys, time
 from pathlib import Path
 from telethon import TelegramClient, errors
 from telethon.tl.functions.channels import CreateChannelRequest
@@ -222,6 +222,15 @@ class Controller:
         self.retrying = True
         self.status.set("Subiendo pendientes en segundo plano…")
 
+        def on_item(n, total, path):
+            # 0.21.3: "Subiendo pendientes: 125 de 6506 · archivo.jpg"
+            name = str(path).rstrip("/").rsplit("/", 1)[-1]
+            text = f"Subiendo pendientes: {n} de {total}  ·  {name}"
+            self.ui(lambda: self.status.set(text))
+            report = getattr(self, "disk_activity", None)
+            if report:
+                report(f"Pendientes {n} de {total} · {name}")
+
         async def job():
             message = "Reintento de pendientes no completado; se intentará más tarde."
             try:
@@ -233,6 +242,7 @@ class Controller:
                     self.transfer,
                     inflight=set(inflight),
                     mounted_since=mounted_since,
+                    on_item=on_item,
                 )
                 parts = []
                 if r["subidos"]:
@@ -890,10 +900,36 @@ class Controller:
             self._cache_job = False
             self.cache_value.configure(text=self.human_size(size) if ok else "—")
             self.pending_label.configure(
-                text=f"Pendientes locales: {count}" if ok else "Pendientes locales: —"
+                text=self.pending_text(count, time.monotonic()) if ok else "Pendientes locales: —"
             )
 
         self.ui(show)
+
+    def pending_text(self, count, now):
+        """0.21.3: pendientes con ritmo y tiempo estimado, y aviso junto al reloj cuando se vacían."""
+        hist = [(t, c) for t, c in getattr(self, "_pending_hist", []) if now - t <= 600]
+        previous = hist[-1][1] if hist else None
+        if previous is not None and count > previous:
+            hist = []  # entraron archivos nuevos: se vuelve a medir
+        hist.append((now, count))
+        self._pending_hist = hist
+        peak = max(getattr(self, "_pending_peak", 0), count)
+        self._pending_peak = peak if count else 0
+        if count == 0:
+            if previous:
+                notify = getattr(self, "notify", None)
+                if notify:
+                    notify("SKYNET Cloud Drive", f"Se terminaron de subir los archivos ({peak} en total).")
+                self.status.set(f"Pendientes subidos ({peak})")
+            return "Pendientes locales: 0"
+        text = f"Pendientes locales: {count}"
+        t0, c0 = hist[0]
+        if now - t0 >= 60 and c0 > count:
+            per_min = (c0 - count) * 60 / (now - t0)
+            minutes = count / per_min
+            left = f"{minutes:.0f} min" if minutes < 90 else f"{minutes / 60:.1f} h"
+            text += f"  ·  {per_min:.0f}/min  ·  faltan ~{left}"
+        return text
 
     # ------------------------------------------------------------- 0.21.0: actualización automática
     def update_tick(self):
@@ -958,13 +994,20 @@ class Controller:
         from . import autoupdate
         from .drive import active_uploads
 
-        if self.busy or active_uploads() or getattr(self, "retrying", False):
+        if self.busy:
             messagebox.showwarning(
                 "SKYNET",
-                "Hay una subida u otra operación en curso. Espera a que termine (o cancélala en "
-                "Transferencias) y vuelve a intentar desde Actualizaciones.",
+                "Hay una operación en curso. Espera a que termine y vuelve a intentar.",
                 parent=self.r,
             )
+            return
+        if (active_uploads() or getattr(self, "retrying", False)) and not messagebox.askyesno(
+            "SKYNET",
+            "Hay archivos subiéndose a Telegram. No se pierden: están guardados en tu PC (Pendientes) y "
+            "se siguen subiendo solos cuando SKYNET se vuelva a abrir.\n\nAntes de seguir, comprueba que "
+            "no haya ninguna copia de Windows hacia T: todavía en curso.\n\n¿Actualizar de todos modos?",
+            parent=self.r,
+        ):
             return
         self.status.set("Descargando actualización…")
 

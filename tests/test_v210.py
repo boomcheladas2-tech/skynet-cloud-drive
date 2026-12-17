@@ -117,17 +117,19 @@ class ControllerUpdateTests(unittest.TestCase):
     def test_no_install_during_upload(self):
         from skynet import controller, drive
 
-        warned = []
+        asked = []
         s = self.app()
         token = drive._begin_upload("x.iso", None)
         try:
-            with mock.patch.object(
-                controller, "messagebox", NS(showwarning=lambda *a, **k: warned.append(1))
-            ):
+            # 0.21.3: pregunta "¿Actualizar de todos modos?"; si dice que no, no hace nada
+            box = NS(askyesno=lambda *a, **k: asked.append(a[1]) or False)
+            with mock.patch.object(controller, "messagebox", box):
                 s.install_update({"name": "x"})
         finally:
             drive._end_upload(token)
-        self.assertEqual(warned, [1])
+        self.assertEqual(len(asked), 1)
+        self.assertIn("de todos modos", asked[0])
+        self.assertEqual(s.messages, [])
 
     def test_auto_check_only_in_exe(self):
         s = self.app()

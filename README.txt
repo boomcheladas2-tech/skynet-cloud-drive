@@ -1,3 +1,21 @@
+SKYNET Cloud Drive 0.21.3 — Copias de miles de archivos
+
+Diagnóstico (registros del 16 y 17-dic): al copiar miles de archivos a T:, cada archivo hacía 3
+publicaciones en Telegram (documento, registro en SKYNET System y edición del texto) y leía el
+índice 2 veces. Telegram frenó la cuenta: esperas de 9 s en cada lectura y una de 27 minutos.
+
+- Un solo mensaje por archivo: el texto del documento ya es su registro (lo entienden todas las
+  versiones). 3 veces menos peticiones.
+- Las subidas pendientes leen el índice como mucho cada 60 s (antes, 2 veces por archivo), y las
+  del disco T: usan el índice que ya tiene el disco (se recarga cada 20 s).
+- Ritmo de envío: un documento por segundo como mínimo entre uno y otro; si Telegram pide esperar,
+  se espacian más (hasta 8 s) y luego vuelven a acelerar solos.
+- Progreso visible: "Subiendo pendientes: 125 de 6506 · archivo.jpg" abajo y en la tarjeta
+  Transferencias; "Pendientes locales" muestra el ritmo y el tiempo que falta
+  ("· 40/min · faltan ~2.7 h"); al terminar, aviso junto al reloj.
+- Actualizar con subidas en curso: pregunta "¿Actualizar de todos modos?" (los pendientes se
+  retoman solos al volver a abrir).
+
 SKYNET Cloud Drive 0.21.2 — La actualización automática espera a que SKYNET se cierre
 
 - Corrección: en 0.21.0/0.21.1 el instalador se lanzaba a los 8 s fijos; si SKYNET seguía

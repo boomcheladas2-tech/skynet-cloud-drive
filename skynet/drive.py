@@ -5,7 +5,6 @@ from pathlib import Path
 from .core import safe_name, FOLDER, MARK, LIMIT, PART, MAX_FILE, part_ranges, digest, rotate_log, keep_awake
 from .storage import (
     collect,
-    encode,
     rename_plan,
     RENAME,
     path_of,
@@ -1224,6 +1223,7 @@ async def _send_piece(client, channel, local, start, length, name, caption, step
             handle = await _upload_range(client, local, start, length, name, guarded, cancelled, senders)
         finally:
             await _close_senders(senders)
+        await _pace()
         return await _resilient(
             client,
             "Envío de " + name,
@@ -1236,6 +1236,7 @@ async def _send_piece(client, channel, local, start, length, name, caption, step
                 attributes=[DocumentAttributeFilename(name)],
             ),
         )
+    await _pace()
     return await _resilient(
         client,
         "Subida de " + name,
@@ -1293,15 +1294,10 @@ async def _send_single(client, channel, system, parts, local, size, sha, progres
     if cancelled():
         await client.delete_messages(channel, [msg.id], revoke=True)
         raise UploadCancelled()
-    await _resilient(
-        client,
-        "Índice de " + parts[-1],
-        lambda: client.send_message(system, encode(channel.id, msg.id, meta), parse_mode=None),
-    )
-    try:
-        await client.edit_message(channel, msg.id, "", parse_mode=None)
-    except Exception:
-        logging.exception("No se pudo limpiar el texto; índice confirmado")
+    # 0.21.3: un solo mensaje por archivo. El texto del documento (SKYNET_FILE…) ya es su registro en el
+    # índice (lo leen todas las versiones); antes se publicaba además un registro en SKYNET System y se
+    # borraba el texto: 3 peticiones por archivo, y con miles de archivos Telegram frenaba la cuenta.
+    _pace_ok()
     return msg.id, dict(meta, kind="file")
 
 
@@ -1369,6 +1365,29 @@ async def _ensure_connected(client, deadline):
         await asyncio.sleep(15)
 
 
+# 0.21.3: ritmo de envío. Telegram frena (FloodWait de hasta ~30 min) a una cuenta que publica cientos de
+# documentos seguidos. Se deja un intervalo mínimo entre documentos que crece si Telegram pide esperar
+# y vuelve a bajar poco a poco cuando todo va bien.
+PACE = {"min": 1.0, "max": 8.0, "interval": 1.0, "last": 0.0}
+
+
+async def _pace():
+    if PACE["min"] <= 0:  # ritmo desactivado (pruebas)
+        return
+    wait = PACE["last"] + PACE["interval"] - time.monotonic()
+    if wait > 0:
+        await asyncio.sleep(wait)
+    PACE["last"] = time.monotonic()
+
+
+def _pace_ok():
+    PACE["interval"] = max(PACE["min"], PACE["interval"] * 0.95)
+
+
+def _pace_flood():
+    PACE["interval"] = min(PACE["max"], max(2.0, PACE["interval"] * 2))
+
+
 async def _resilient(client, label, send, window=None):
     """0.19.1: repite una petición si se corta la red (hasta 1 h) o Telegram pide esperar.
 
@@ -1384,6 +1403,8 @@ async def _resilient(client, label, send, window=None):
             attempt += 1
             logging.warning("%s: %s; reintento %s", label, error, attempt)
             seconds = getattr(error, "seconds", None)
+            if seconds is not None:
+                _pace_flood()
             await asyncio.sleep(min(int(seconds) + 1, 900) if seconds is not None else min(60, 5 * attempt))
             await _ensure_connected(client, deadline)
 
@@ -1527,9 +1548,10 @@ def _checked_parts(path, local):
     return parts, size
 
 
-async def publish_file(client, channel, system, path, local, progress, sha=None):
+async def publish_file(client, channel, system, path, local, progress, sha=None, known=None):
+    """known: índice ya leído (0.21.3), para no leerlo de Telegram en cada archivo de una copia grande."""
     parts, size = _checked_parts(path, local)
-    existing = await collect(client, channel, system)
+    existing = known if known is not None else await collect(client, channel, system)
     ensure_writable(client)
     key = tuple(x.casefold() for x in parts)
     for m in existing.values():
@@ -1678,6 +1700,8 @@ def start_isolated(app):
     def leaf(path):
         return str(path).rstrip("/").rsplit("/", 1)[-1] or "T:"
 
+    scans = {"last": 0.0}
+
     async def operation(op, args):
         if op == "download":
             i, path = args
@@ -1736,15 +1760,20 @@ def start_isolated(app):
                 inflight = app.inflight_uploads = set()
             inflight.add(str(local.parent.parent))
             try:
-                i, m = await publish_file(client, channel, app.system, path, local, app.transfer)
+                # 0.21.3: usa el índice que ya tiene el disco y recarga como mucho cada 20 s
+                i, m = await publish_file(
+                    client, channel, app.system, path, local, app.transfer, known=dict(items)
+                )
             finally:
                 inflight.discard(str(local.parent.parent))
             items[i] = m
             app.ui(lambda: app.status.set("Archivo guardado en Telegram"))
-            try:
-                await app.scan()
-            except Exception:
-                logger.exception("No se pudo recargar el índice")
+            if time.monotonic() - scans["last"] >= 20:
+                scans["last"] = time.monotonic()
+                try:
+                    await app.scan()
+                except Exception:
+                    logger.exception("No se pudo recargar el índice")
             return i, m
         elif op in ("mkdir", "rename", "trash"):
             activity(
@@ -2104,12 +2133,21 @@ def _recovered_name(name, taken, n):
     return f"{stem} (recuperado {n}){dot}{ext}"
 
 
-async def retry_pending(client, channel, system, root, progress, now=None, inflight=(), mounted_since=None):
+async def retry_pending(
+    client, channel, system, root, progress, now=None, inflight=(), mounted_since=None, on_item=None
+):
     """Sube los pendientes. Si el archivo ya está en Telegram (mismo SHA-256) solo limpia la copia local;
     si la ruta está ocupada por otro contenido, lo sube como 'nombre (recuperado N)'."""
     result = {"subidos": 0, "ya_estaban": 0, "renombrados": 0, "fallidos": 0}
     now = time.time() if now is None else now
-    for d, info, f in pending_ready(root, now, inflight, mounted_since):
+    ready = pending_ready(root, now, inflight, mounted_since)
+    index = {"data": None, "at": 0.0}  # 0.21.3: el índice se lee como mucho cada 60 s, no por cada archivo
+    for n, (d, info, f) in enumerate(ready, 1):
+        if on_item:
+            try:
+                on_item(n, len(ready), info.get("path", ""))
+            except Exception:
+                logging.debug("Aviso de progreso", exc_info=True)
         try:
             size = f.stat().st_size
             if size == 0:
@@ -2131,7 +2169,9 @@ async def retry_pending(client, channel, system, root, progress, now=None, infli
                 info["sha256"], info["firma"] = sha, firma
                 _write_pending(d, info)
             parts = info["path"].strip("/").split("/")
-            data = await collect(client, channel, system)
+            if index["data"] is None or time.monotonic() - index["at"] >= 60:
+                index["data"], index["at"] = await collect(client, channel, system), time.monotonic()
+            data = index["data"]
             ensure_writable(client)
             taken = {folded(path_of(m)): m for m in data.values()}
             existing = taken.get(folded(parts))
@@ -2146,6 +2186,7 @@ async def retry_pending(client, channel, system, root, progress, now=None, infli
                 await publish_replace(
                     client, channel, system, "/" + "/".join(parts), f, progress, replaces, sha
                 )
+                index["data"] = None  # la versión anterior pasó a la papelera: se relee el índice
                 shutil.rmtree(d, ignore_errors=True)
                 result["subidos"] += 1
                 continue
@@ -2155,7 +2196,10 @@ async def retry_pending(client, channel, system, root, progress, now=None, infli
                     n += 1
                 parts = parts[:-1] + [_recovered_name(parts[-1], taken, n)]
                 result["renombrados"] += 1
-            await publish_file(client, channel, system, "/" + "/".join(parts), f, progress, sha)
+            i, m = await publish_file(
+                client, channel, system, "/" + "/".join(parts), f, progress, sha, known=data
+            )
+            data[i] = m
             shutil.rmtree(d, ignore_errors=True)
             result["subidos"] += 1
         except UploadCancelled:

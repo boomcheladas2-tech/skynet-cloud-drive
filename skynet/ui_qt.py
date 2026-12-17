@@ -1007,6 +1007,14 @@ def launch_qt():
             self.mount_btn.setEnabled(self.disk_active() or (connected and not self.busy))
             self.update_preview_button()
 
+        def notify(self, title, text):
+            """0.21.3: aviso junto al reloj (por ejemplo, cuando terminan de subir los pendientes)."""
+            if self.tray:
+                try:
+                    self.tray.showMessage(title, text, app_icon(), 10000)
+                except Exception:
+                    logging.debug("Aviso de bandeja", exc_info=True)
+
         def setup_tray(self):
             if not W.QSystemTrayIcon.isSystemTrayAvailable():
                 return
