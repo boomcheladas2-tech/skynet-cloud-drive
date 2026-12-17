@@ -25,16 +25,16 @@ class Web:
         return resp
 
 
-def release(tag="v0.21.3", sha=None, sums=True):
+def release(tag="v9.9.3", sha=None, sums=True):
     assets = [
-        {"name": "SKYNET-Setup-0.21.3.exe", "browser_download_url": "https://x/setup", "size": len(SETUP)},
+        {"name": "SKYNET-Setup-9.9.3.exe", "browser_download_url": "https://x/setup", "size": len(SETUP)},
     ]
     if sums:
         assets.append({"name": "SHA256SUMS.txt", "browser_download_url": "https://x/sums"})
     pages = {
         A.API: {"tag_name": tag, "body": "Novedades", "assets": assets},
         "https://x/setup": SETUP,
-        "https://x/sums": f"{sha or hashlib.sha256(SETUP).hexdigest()}  SKYNET-Setup-0.21.3.exe\n".encode(),
+        "https://x/sums": f"{sha or hashlib.sha256(SETUP).hexdigest()}  SKYNET-Setup-9.9.3.exe\n".encode(),
     }
     return Web(pages)
 
@@ -42,10 +42,10 @@ def release(tag="v0.21.3", sha=None, sums=True):
 class AutoUpdateTests(unittest.TestCase):
     def test_latest_and_newer(self):
         info = A.latest(opener=release())
-        self.assertEqual(info["version"], "0.21.3")
+        self.assertEqual(info["version"], "9.9.3")
         self.assertTrue(A.is_newer(info, "0.21.0"))
-        self.assertFalse(A.is_newer(info, "0.21.3"))
-        self.assertFalse(A.is_newer(info, "1.0.0"))
+        self.assertFalse(A.is_newer(info, "9.9.3"))
+        self.assertFalse(A.is_newer(info, "10.0.0"))
         self.assertFalse(A.is_newer(None, "0.21.0"))
 
     def test_release_without_installer_is_ignored(self):
@@ -62,7 +62,7 @@ class AutoUpdateTests(unittest.TestCase):
         path = A.download(info, d, lambda a, b: seen.append((a, b)), opener=web)
         self.assertEqual(path.read_bytes(), SETUP)
         self.assertEqual(seen[-1], (len(SETUP), len(SETUP)))
-        self.assertEqual(sorted(p.name for p in d.iterdir()), ["SKYNET-Setup-0.21.3.exe"])
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["SKYNET-Setup-9.9.3.exe"])
 
     def test_bad_or_missing_sha_is_refused(self):
         for web in (release(sha="0" * 64), release(sums=False)):
