@@ -69,6 +69,10 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(s._upload_cancel)
 
     def test_queue_card(self):
+        """0.22.1: el panel se actualiza sin errores (en 0.22.0 fallaba cada segundo)."""
+        from unittest import mock
+        from skynet import controller
+
         labels = {}
 
         class L:
@@ -78,6 +82,7 @@ class ControllerTests(unittest.TestCase):
             def configure(self, text):
                 labels[self.k] = text
 
+        started = []
         s = NS(
             disk_value=L("v"),
             disk_detail=L("d"),
@@ -88,12 +93,24 @@ class ControllerTests(unittest.TestCase):
             rate_label=L("r"),
             transfer_value=L("tv"),
             transfer_detail=L("td"),
+            _cache_job=False,
+            _cache_last=0,
+            measure_local=lambda cache: started.append(cache),
+            r=NS(after=lambda ms, fn: None),
+            update_dashboard=None,
         )
-        try:
+
+        def boom(*a, **k):
+            raise AssertionError("el panel registró un error")
+
+        with mock.patch.object(controller.logging, "exception", boom):
             Controller.update_dashboard(s)
-        except Exception:
-            pass
         self.assertEqual(labels["v"], "13 archivos")
+        for _ in range(50):
+            if started:
+                break
+            __import__("time").sleep(0.01)
+        self.assertEqual(started, [None])
 
 
 if __name__ == "__main__":

@@ -945,9 +945,9 @@ class Controller:
             if not self._cache_job and time.monotonic() - self._cache_last >= 2:  # 0.21.1: antes 5 s
                 self._cache_job = True
                 self._cache_last = time.monotonic()
-                handle = getattr(self, "mount_thread", None)
-                cache = getattr(handle, "cache_root", None) if active else None
-                threading.Thread(target=self.measure_local, args=(cache,), daemon=True).start()
+                # 0.22.1: sin disco T: no hay caché del disco que medir (en 0.22.0 esto fallaba y la
+                # cola de subida y la caché dejaban de actualizarse)
+                threading.Thread(target=self.measure_local, args=(None,), daemon=True).start()
         except Exception:
             logging.exception("Indicadores de interfaz")
         finally:

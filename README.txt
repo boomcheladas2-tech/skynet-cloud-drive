@@ -1,3 +1,8 @@
+SKYNET Cloud Drive 0.22.1 — Corrección del panel
+
+- En 0.22.0 el panel fallaba cada segundo al medir la caché y la tarjeta "Cola de subida" y
+  "Pendientes locales" dejaban de actualizarse. Corregido (lo detectaron las pruebas en Windows).
+
 SKYNET Cloud Drive 0.22.0 — Más simple: sin disco T:
 
 El disco virtual T: era la parte que más fallaba (Windows espera respuestas inmediatas y cada

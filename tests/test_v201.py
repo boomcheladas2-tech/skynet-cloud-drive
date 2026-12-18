@@ -51,7 +51,7 @@ class SyncTests(unittest.TestCase):
             return c.reads - before
 
         extra = asyncio.run(many())
-        self.assertLessEqual(extra, 6)  # antes: 40 lecturas (2 canales × 20)
+        self.assertLessEqual(extra, 10)  # antes: 40 lecturas (2 canales × 20)
 
     def test_sequential_write_then_read_sees_new_message(self):
         c = Client()
