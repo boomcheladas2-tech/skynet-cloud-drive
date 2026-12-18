@@ -983,6 +983,109 @@ async def publish_folder(client, channel, system, path):
     await client.send_message(system, text, parse_mode=None)
 
 
+# ------------------------------------------------------------------ 0.22.0: subir archivos y carpetas
+def plan_upload(paths, folder):
+    """Qué subir: carpetas (de padre a hijo) y archivos con su ruta en la nube, más los omitidos.
+
+    paths son archivos o carpetas del PC; folder, la carpeta de la nube donde se sueltan."""
+    folders, files, skipped = [], [], []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_dir():
+            base = list(folder) + [p.name]
+            folders.append(base)
+            for root, dirs, names in os.walk(p):
+                dirs.sort(key=str.casefold)
+                rel = list(Path(root).relative_to(p).parts)
+                for d in dirs:
+                    folders.append(base + rel + [d])
+                for n in sorted(names, key=str.casefold):
+                    files.append((Path(root) / n, base + rel + [n]))
+        elif p.is_file():
+            files.append((p, list(folder) + [p.name]))
+        else:
+            skipped.append((str(p), "no se encontró"))
+    good_folders = []
+    for parts in folders:
+        try:
+            for x in parts:
+                safe_name(x)
+            good_folders.append(parts)
+        except ValueError:
+            skipped.append(("/".join(parts), "nombre de carpeta no válido"))
+    good_files = []
+    for f, parts in files:
+        try:
+            for x in parts:
+                safe_name(x)
+            size = f.stat().st_size
+        except (ValueError, OSError):
+            skipped.append((str(f), "nombre no válido o sin acceso"))
+            continue
+        if size == 0:
+            skipped.append((str(f), "archivo vacío"))
+        elif size > MAX_FILE:
+            skipped.append((str(f), "más de ~49 GB"))
+        else:
+            good_files.append((f, parts))
+    return good_folders, good_files, skipped
+
+
+async def upload_tree(client, channel, system, folders, files, progress=None, on_item=None, cancelled=None):
+    """Crea las carpetas que falten y sube los archivos, leyendo el índice de Telegram una sola vez.
+
+    Lo que ya existe en la nube se salta, así que repetir la misma subida continúa donde quedó."""
+    cancelled = cancelled or (lambda: False)
+    result = {"subidos": 0, "ya_estaban": 0, "carpetas": 0, "fallidos": 0}
+    index = await collect(client, channel, system)
+    ensure_writable(client)
+    dirs = {()}
+    for m in index.values():
+        f = tuple(x.casefold() for x in m["folder"])
+        for j in range(1, len(f) + 1):
+            dirs.add(f[:j])
+        if m["kind"] == "folder":
+            dirs.add(f + (m["name"].casefold(),))
+    for parts in folders:
+        if cancelled():
+            raise UploadCancelled()
+        key = tuple(x.casefold() for x in parts)
+        if key in dirs:
+            continue
+        if key[:-1] not in dirs:
+            result["fallidos"] += 1
+            continue
+        text = FOLDER + json.dumps(parts, ensure_ascii=True)
+        await _pace()
+        await _resilient(
+            client,
+            "Carpeta " + "/".join(parts),
+            lambda text=text: client.send_message(system, text, parse_mode=None),
+        )
+        _pace_ok()
+        dirs.add(key)
+        result["carpetas"] += 1
+    for n, (local, parts) in enumerate(files, 1):
+        if cancelled():
+            raise UploadCancelled()
+        if on_item:
+            on_item(n, len(files), "/".join(parts))
+        try:
+            i, m = await publish_file(
+                client, channel, system, "/" + "/".join(parts), local, progress, known=index
+            )
+            index[i] = m
+            result["subidos"] += 1
+        except FileExistsError:
+            result["ya_estaban"] += 1
+        except (UploadCancelled, ProtocolTooNew):
+            raise
+        except Exception:
+            logging.exception("No se pudo subir %s", local)
+            result["fallidos"] += 1
+    return result
+
+
 async def publish_rename(client, channel, system, old, new):
     old = old.strip("/").split("/")
     new = new.strip("/").split("/")

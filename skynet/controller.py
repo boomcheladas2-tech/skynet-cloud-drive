@@ -132,7 +132,7 @@ class Controller:
         try:
             data = json.loads((HOME / "settings.json").read_text(encoding="utf-8"))
             self.auto_enabled = data.get("auto_connect", True) is True
-            self.mount_auto = data.get("auto_mount", False) is True
+            self.mount_auto = False  # 0.22.0: sin disco T:
             days = data.get("trash_days", 0)
             self.trash_days = days if days in (0, 30, 90) else 0
         except FileNotFoundError:
@@ -283,6 +283,11 @@ class Controller:
         from .drive import cancel_uploads
 
         n = cancel_uploads(directory)
+        if directory is None and getattr(self, "uploading", False):
+            self._upload_cancel = (
+                True  # 0.22.0: también detiene la subida de carpetas entre archivo y archivo
+            )
+            n = n or 1
         if n:
             self.status.set("Cancelando subida…")
         return n
@@ -628,7 +633,90 @@ class Controller:
     def upload(self):
         paths = filedialog.askopenfilenames(parent=self.r)
         if paths:
-            self.run(self.send(paths, list(self.folder)))
+            self.upload_paths(list(paths), list(self.folder))
+
+    def upload_folder(self):
+        """0.22.0: sube una carpeta completa (con sus subcarpetas) a la carpeta que estás viendo."""
+        d = filedialog.askdirectory(parent=self.r)
+        if d:
+            self.upload_paths([d], list(self.folder))
+
+    def upload_paths(self, paths, folder):
+        """0.22.0: subida en segundo plano de archivos y carpetas (botones o arrastrar a la ventana).
+
+        Muestra "Subiendo 12 de 340 · foto.jpg", se puede cancelar en Transferencias y, si se corta,
+        repetir la misma subida continúa donde quedó (lo que ya está en Telegram se salta)."""
+        from .drive import plan_upload, upload_tree, UploadCancelled
+
+        if not self.channel:
+            self.fail("Conecta Telegram antes de subir archivos.")
+            return
+        if getattr(self, "uploading", False):
+            messagebox.showinfo(
+                "SKYNET",
+                "Ya hay una subida en curso. Espera a que termine o cancélala en Transferencias.",
+                parent=self.r,
+            )
+            return
+        self.uploading = True
+        self._upload_cancel = False
+        self.upload_left = 0
+        self.status.set("Preparando la subida…")
+
+        def on_item(n, total, path):
+            self.upload_left = total - n + 1
+            name = path.rsplit("/", 1)[-1]
+            self.ui(lambda: self.status.set(f"Subiendo {n} de {total}  ·  {name}"))
+
+        async def job():
+            message, total = "Subida interrumpida", 0
+            try:
+                folders, files, skipped = await asyncio.to_thread(plan_upload, paths, folder)
+                total = len(files)
+                self.upload_left = total
+                r = await upload_tree(
+                    self.client,
+                    self.channel,
+                    self.system,
+                    folders,
+                    files,
+                    self.transfer,
+                    on_item,
+                    lambda: self._upload_cancel,
+                )
+                parts = [f"{r['subidos']} subidos"]
+                if r["ya_estaban"]:
+                    parts.append(f"{r['ya_estaban']} ya estaban")
+                if r["carpetas"]:
+                    parts.append(f"{r['carpetas']} carpetas nuevas")
+                if r["fallidos"]:
+                    parts.append(f"{r['fallidos']} con error (vuelve a subir lo mismo para reintentarlos)")
+                if skipped:
+                    parts.append(f"{len(skipped)} omitidos (vacíos o con nombre no válido)")
+                    logging.info("Omitidos en la subida: %s", skipped[:50])
+                message = "Subida terminada: " + ", ".join(parts)
+            except UploadCancelled:
+                message = "Subida cancelada. Lo que ya subió se conserva; repite la subida para continuar."
+            except Exception as e:
+                logging.exception("Subida")
+                message = f"Subida interrumpida: {e}. Repite la subida para continuar donde quedó."
+            finally:
+                self.upload_left = 0
+                try:
+                    await self.scan()
+                except Exception:
+                    logging.exception("No se pudo recargar el índice")
+
+                def finish(m=message):
+                    self.uploading = False
+                    self.status.set(m)
+                    notify = getattr(self, "notify", None)
+                    if notify and total >= 5:
+                        notify("SKYNET Cloud Drive", m)
+
+                self.ui(finish)
+
+        asyncio.run_coroutine_threadsafe(job(), self.loop)
 
     async def send(self, paths, folder):
         # 0.15.4: usa la misma ruta que el disco T: (publish_file): rechaza duplicados,
@@ -843,15 +931,10 @@ class Controller:
         import time
 
         try:
-            active = self.disk_active()
-            self.disk_value.configure(
-                text=("Disponible" if self.disk_verified else "En proceso") if active else "Inactivo"
-            )
-            self.disk_detail.configure(
-                text=("Acceso a raíz comprobado" if self.disk_verified else "Montaje sin confirmar")
-                if active
-                else "Unidad desconectada"
-            )
+            # 0.22.0: la tarjeta del disco T: pasa a ser la cola de subida
+            left = int(getattr(self, "upload_left", 0) or 0) + int(getattr(self, "_pending_count", 0) or 0)
+            self.disk_value.configure(text=f"{left} archivos" if left else "Vacía")
+            self.disk_detail.configure(text="Subiendo a Telegram" if left else "Todo está en Telegram")
             if time.monotonic() - self._last_transfer > 3:
                 self.rate_label.configure(text="Transferencia actual  ·  —")
                 self.transfer_value.configure(text="En proceso" if self.busy else "—")
@@ -898,6 +981,7 @@ class Controller:
 
         def show():
             self._cache_job = False
+            self._pending_count = count if ok else 0
             self.cache_value.configure(text=self.human_size(size) if ok else "—")
             self.pending_label.configure(
                 text=self.pending_text(count, time.monotonic()) if ok else "Pendientes locales: —"

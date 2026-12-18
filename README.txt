@@ -1,3 +1,19 @@
+SKYNET Cloud Drive 0.22.0 — Más simple: sin disco T:
+
+El disco virtual T: era la parte que más fallaba (Windows espera respuestas inmediatas y cada
+acción era un viaje a Telegram). Desde esta versión SKYNET es un explorador de tu nube:
+
+- Subir archivos, Subir carpeta (con todas sus subcarpetas) o arrastrar archivos y carpetas a la
+  ventana. Se suben a la carpeta que estás viendo.
+- Progreso claro: "Subiendo 12 de 340 · foto.jpg", porcentaje y velocidad; aviso junto al reloj
+  al terminar. Se puede cancelar en Transferencias.
+- Si se corta (internet, cierre, cancelación), sube la misma carpeta otra vez: lo que ya está en
+  Telegram se salta y continúa donde quedó.
+- La tarjeta "Disco virtual (T:)" pasa a ser "Cola de subida". Se quitan el botón de montar y la
+  opción "Montar T: al conectar".
+- Navegar, descargar, vista previa, papelera y actualizaciones siguen igual. Los pendientes que
+  quedaron de T: se terminan de subir solos.
+
 SKYNET Cloud Drive 0.21.3 — Copias de miles de archivos
 
 Diagnóstico (registros del 16 y 17-dic): al copiar miles de archivos a T:, cada archivo hacía 3

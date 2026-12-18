@@ -1,6 +1,6 @@
 {
  "product": "SKYNET Cloud Drive",
- "version": "0.21.3",
+ "version": "0.22.0",
  "files": [
   "ARQUITECTURA.md",
   "README.txt",
@@ -37,6 +37,7 @@
   "tests/test_v210.py",
   "tests/test_v211.py",
   "tests/test_v213.py",
+  "tests/test_v220.py",
   "tests/ui_smoke.py",
   "updater.py",
   "version.json"

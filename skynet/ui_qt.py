@@ -215,6 +215,21 @@ def launch_qt():
                 e.ignore()
                 self.controller.close()
 
+        # 0.22.0: arrastrar archivos o carpetas a la ventana los sube a la carpeta que se está viendo
+        def dragEnterEvent(self, e):
+            if e.mimeData().hasUrls():
+                e.acceptProposedAction()
+
+        def dragMoveEvent(self, e):
+            if e.mimeData().hasUrls():
+                e.acceptProposedAction()
+
+        def dropEvent(self, e):
+            paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+            if paths:
+                e.acceptProposedAction()
+                self.controller.upload_paths(paths, list(self.controller.folder))
+
     class QtApp(Controller):
         def __init__(self, w):
             self.w = w
@@ -299,7 +314,8 @@ def launch_qt():
             btn(sl, "Recargar archivos", self.refresh, True, True, False, "refresh")
             sl.addSpacing(10)
             sl.addWidget(label("ALMACENAMIENTO", "section"))
-            self.mount_btn = btn(sl, "Montar disco T:", self.toggle_mount, True, True, False, "disk")
+            # 0.22.0: sin disco T:; en su lugar, subir una carpeta completa
+            self.mount_btn = btn(sl, "Subir carpeta", self.upload_folder, True, True, False, "folder")
             btn(sl, "Transferencias", self.show_transfers, False, True, False, "transfer")
             btn(sl, "Papelera", self.show_trash, True, True, False, "trash")
             sl.addSpacing(10)
@@ -371,12 +387,14 @@ def launch_qt():
                 "cloud", "Almacenamiento en Telegram", "—", "Sin cuota total publicada"
             )
             self.disk_value, self.disk_detail = card(
-                "disk", "Disco virtual (T:)", "Inactivo", "Unidad desconectada"
+                "transfer", "Cola de subida", "Vacía", "Todo está en Telegram"
             )
             self.transfer_value, self.transfer_detail = card(
                 "transfer", "Transferencias", "—", "Sin tráfico reciente"
             )
-            self.cache_value, self.cache_detail = card("cache", "Caché local", "—", "Caché del disco virtual")
+            self.cache_value, self.cache_detail = card(
+                "cache", "Caché local", "—", "Miniaturas y vistas previas"
+            )
             strip = W.QFrame(objectName="card")
             st = W.QHBoxLayout(strip)
             self.rate_label = Value(label("Transferencia actual  ·  —", "connected"))
@@ -418,6 +436,7 @@ def launch_qt():
             sv.addLayout(nav)
             bar = W.QHBoxLayout()
             btn(bar, "Subir archivos", self.upload, True, False, True, "upload")
+            btn(bar, "Subir carpeta", self.upload_folder, True, False, False, "folder")
             btn(bar, "Nueva carpeta", self.new_folder, True, False, False, "add")
             btn(bar, "Descargar", self.download, True, False, False, "download")
             btn(bar, "Eliminar", self.trash_selected, True, False, False, "trash")
@@ -965,14 +984,7 @@ def launch_qt():
 
         def update_dashboard(self):
             super().update_dashboard()
-            active = self.disk_active()
-            self.footer_disk.setText(
-                "T: disponible"
-                if self.disk_verified and active
-                else "T: iniciando"
-                if active
-                else "T: desconectado"
-            )
+            self.footer_disk.setText("Subiendo archivos" if getattr(self, "uploading", False) else "")
             self.footer_conn.setText("Telegram: conectado" if self.channel else "Telegram: desconectado")
             recent = time.monotonic() - self._last_transfer <= 3
             if not recent:
@@ -1003,8 +1015,6 @@ def launch_qt():
             self.connect_btn.setEnabled(not self.busy)
             for b in self.buttons:
                 b.setEnabled(connected and not self.busy)
-            self.mount_btn.setText("Desmontar disco T:" if self.disk_active() else "Montar disco T:")
-            self.mount_btn.setEnabled(self.disk_active() or (connected and not self.busy))
             self.update_preview_button()
 
         def notify(self, title, text):
@@ -1051,10 +1061,11 @@ def launch_qt():
                 return
             from .drive import active_uploads
 
-            if active_uploads() and not messagebox.askyesno(
+            if (active_uploads() or getattr(self, "uploading", False)) and not messagebox.askyesno(
                 "SKYNET",
-                "Hay una subida en curso. Si sales, se retomará al volver a abrir SKYNET "
-                "(los archivos grandes continúan desde el último trozo confirmado). ¿Salir?",
+                "Hay una subida en curso. Lo que ya subió se conserva. Los pendientes se retoman solos al "
+                "volver a abrir SKYNET; una carpeta que estabas subiendo continúa si la vuelves a subir "
+                "(lo que ya está en Telegram se salta). ¿Salir?",
                 default="no",
             ):
                 return
@@ -1076,10 +1087,7 @@ def launch_qt():
             l = W.QVBoxLayout(dialog)
             a = W.QCheckBox("Conectar Telegram automáticamente")
             a.setChecked(self.auto_enabled)
-            m = W.QCheckBox("Montar T: al conectar")
-            m.setChecked(self.mount_auto)
             l.addWidget(a)
-            l.addWidget(m)
             l.addWidget(W.QLabel("Papelera: eliminar definitivamente los archivos con más de"))
             days = W.QComboBox()
             for text, value in (("Nunca (recomendado)", 0), ("30 días", 30), ("90 días", 90)):
@@ -1112,7 +1120,7 @@ def launch_qt():
                     json.dumps(
                         {
                             "auto_connect": a.isChecked(),
-                            "auto_mount": m.isChecked(),
+                            "auto_mount": False,
                             "trash_days": days.currentData(),
                         }
                     ),
@@ -1120,7 +1128,6 @@ def launch_qt():
                 )
                 os.replace(tmp, HOME / "settings.json")
                 self.auto_enabled = a.isChecked()
-                self.mount_auto = m.isChecked()
                 self.trash_days = days.currentData()
 
         def updates(self):
@@ -1683,6 +1690,7 @@ def launch_qt():
     QProgressBar {background:#19374a;border:0;border-radius:5px;text-align:center;min-height:12px;} QProgressBar::chunk {background:#1ce3c8;border-radius:5px;} QScrollBar:vertical {background:#0a1c29;width:9px;} QScrollBar::handle:vertical {background:#386277;border-radius:4px;min-height:20px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;} QMenu {background:#102a3c;border:1px solid #28566b;} QMenu::item:selected {background:#17616b;} QDialog {background:#0b1f2e;}
     """)
     window = Window()
+    window.setAcceptDrops(True)  # 0.22.0: soltar archivos y carpetas para subirlos
     controller = QtApp(window)  # noqa: F841 (mantiene viva la app)
     window.showMaximized()
     qapp.setQuitOnLastWindowClosed(False)
