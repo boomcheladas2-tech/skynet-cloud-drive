@@ -13,6 +13,8 @@ acción era un viaje a Telegram). Desde esta versión SKYNET es un explorador de
   opción "Montar T: al conectar".
 - Navegar, descargar, vista previa, papelera y actualizaciones siguen igual. Los pendientes que
   quedaron de T: se terminan de subir solos.
+- Corrección para Windows: una lectura del índice pedida justo después de guardar algo podía
+  saltarse (el reloj de Windows avanza a saltos de ~15 ms) y la app no veía su último cambio.
 
 SKYNET Cloud Drive 0.21.3 — Copias de miles de archivos
 

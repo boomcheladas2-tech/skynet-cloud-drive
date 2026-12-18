@@ -109,15 +109,15 @@ class IndexCache:
         (y por tanto ve todo lo que escribiste antes de pedir esta), se usa esa. Así una copia de muchos
         archivos a T: ya no dispara decenas de lecturas del historial a la vez, que Telegram frena con
         FloodWait; y si Telegram pide esperar unos segundos, se espera en lugar de fallar."""
-        import time
-
         chan = entity.id
-        asked = time.monotonic()
+        # 0.21.4: se cuentan las lecturas en vez de comparar relojes (en Windows el reloj avanza a saltos
+        # de ~15 ms y una lectura pedida justo después de escribir se daba por hecha sin hacerla)
         lock = self._sync_lock(chan)
+        asked = self._started.get(chan, 0)
         async with lock:
-            if not full and self._started.get(chan, -1.0) >= asked and self.has_full(chan):
-                return
-            self._started[chan] = time.monotonic()
+            if not full and self._started.get(chan, 0) > asked and self.has_full(chan):
+                return  # empezó otra lectura después de que pidieras esta: ya ve tus cambios
+            self._started[chan] = self._started.get(chan, 0) + 1
             await self._sync_now(client, entity, chan, full)
 
     def _sync_lock(self, chan):
